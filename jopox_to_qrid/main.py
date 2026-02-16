@@ -94,10 +94,21 @@ def create_filtered_calendar(events: list, original_calendar: Calendar) -> Calen
 
 
 def save_calendar(calendar: Calendar, output_file: str) -> None:
-    """Save calendar to an ICS file."""
+    """Save calendar to an ICS file, removing unnecessary escape characters for Qgrid compatibility."""
     try:
         output_path = Path(output_file)
-        output_path.write_bytes(calendar.to_ical())
+
+        # Generate ICS content
+        ics_content = calendar.to_ical()
+
+        # Convert to string and fix escaped commas for Qgrid compatibility
+        # ICS standard escapes commas with \, but Qgrid doesn't handle them correctly
+        ics_string = ics_content.decode('utf-8')
+        ics_string = ics_string.replace('\\,', ',')
+
+        # Write back as bytes
+        output_path.write_bytes(ics_string.encode('utf-8'))
+
         print(f"Successfully saved {len(calendar.walk('VEVENT'))} events to {output_file}")
     except Exception as e:
         print(f"Error saving calendar: {e}", file=sys.stderr)
