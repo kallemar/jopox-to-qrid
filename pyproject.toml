@@ -1,0 +1,19 @@
+[tool.poetry]
+name = "jopox-to-qrid"
+version = "0.1.0"
+description = "Export Jopox calendar events to ICS file"
+authors = ["Kalle Marjamäki <kalle@vilkas.fi>"]
+readme = "README.md"
+
+[tool.poetry.dependencies]
+python = "^3.12"
+requests = "^2.32.5"
+icalendar = "^7.0.0"
+python-dateutil = "^2.9.0.post0"
+
+[tool.poetry.scripts]
+jopox-to-qrid = "jopox_to_qrid.main:main"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
