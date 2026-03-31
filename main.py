@@ -17,17 +17,21 @@ from dateutil.parser import parse as parse_date
 
 
 JOPOX_CALENDAR_URL = "https://ics.jopox.fi/jopox/calendar/ical.php?ics=true&e=t&cal=P18_15734"
+QRID_CALENDAR_URL = "https://coach.qridi.fi/backend/cs/MGJZwXKscoKfUDSZwLlqMzEiRXNNRmYuFZ-KzoLObF4="
 DEFAULT_OUTPUT_FILE = "events.ics"
 
 
-def fetch_calendar(url: str) -> Calendar:
-    """Fetch calendar data from the given URL."""
+def fetch_calendar(url: str) -> Calendar | None:
+    """Fetch calendar data from the given URL. Returns None if the calendar is empty."""
     try:
         response = requests.get(url, timeout=30)
         response.raise_for_status()
     except requests.exceptions.RequestException as e:
         print(f"Error fetching calendar: {e}", file=sys.stderr)
         sys.exit(1)
+
+    if not response.content:
+        return None
 
     try:
         calendar = Calendar.from_ical(response.content)
@@ -37,7 +41,18 @@ def fetch_calendar(url: str) -> Calendar:
         sys.exit(1)
 
 
-def filter_events(calendar: Calendar, start_date: date, end_date: date = None) -> list:
+def get_existing_uids(calendar: Calendar | None) -> set[str]:
+    """Return the set of UIDs already present in the given calendar."""
+    if calendar is None:
+        return set()
+    return {
+        str(component.get('uid'))
+        for component in calendar.walk()
+        if component.name == "VEVENT" and component.get('uid')
+    }
+
+
+def filter_events(calendar: Calendar, start_date: date, end_date: date = None, existing_uids: set[str] = None) -> list:
     """
     Filter events from the calendar based on date range.
 
@@ -45,11 +60,13 @@ def filter_events(calendar: Calendar, start_date: date, end_date: date = None) -
         calendar: The calendar object containing events
         start_date: Start date (inclusive)
         end_date: End date (inclusive), None means no end limit
+        existing_uids: Set of UIDs already in the destination calendar
 
     Returns:
         List of filtered event components
     """
     filtered_events = []
+    skipped_duplicates = 0
 
     for component in calendar.walk():
         if component.name != "VEVENT":
@@ -73,7 +90,15 @@ def filter_events(calendar: Calendar, start_date: date, end_date: date = None) -
         if end_date and event_date > end_date:
             continue
 
+        # Skip events already in the destination calendar
+        if existing_uids and str(component.get('uid', '')) in existing_uids:
+            skipped_duplicates += 1
+            continue
+
         filtered_events.append(component)
+
+    if skipped_duplicates:
+        print(f"Skipped {skipped_duplicates} duplicate event(s) already in destination calendar")
 
     return filtered_events
 
@@ -166,6 +191,19 @@ Examples:
         help='Calendar URL (default: configured Jopox URL)'
     )
 
+    parser.add_argument(
+        '--dest-url',
+        type=str,
+        default=QRID_CALENDAR_URL,
+        help='Destination calendar URL to check for duplicates (default: configured Qrid URL)'
+    )
+
+    parser.add_argument(
+        '--no-dedup',
+        action='store_true',
+        help='Disable duplicate filtering against destination calendar'
+    )
+
     args = parser.parse_args()
 
     # Parse dates
@@ -177,12 +215,23 @@ Examples:
         print("Error: Start date must be before or equal to end date", file=sys.stderr)
         sys.exit(1)
 
+    # Fetch destination calendar for duplicate checking
+    existing_uids = set()
+    if not args.no_dedup:
+        print(f"Fetching destination calendar from {args.dest_url}...")
+        dest_calendar = fetch_calendar(args.dest_url)
+        existing_uids = get_existing_uids(dest_calendar)
+        if existing_uids:
+            print(f"Found {len(existing_uids)} existing event(s) in destination calendar")
+        else:
+            print("Destination calendar is empty")
+
     # Fetch and process calendar
     print(f"Fetching calendar from {args.url}...")
     calendar = fetch_calendar(args.url)
 
     print(f"Filtering events from {start_date}" + (f" to {end_date}" if end_date else " onwards") + "...")
-    filtered_events = filter_events(calendar, start_date, end_date)
+    filtered_events = filter_events(calendar, start_date, end_date, existing_uids)
 
     if not filtered_events:
         print("No events found in the specified date range")
